@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Évasion Spatiale 3D</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none;
+        }
+
+        #game-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        /* Effet de cockpit et HUD (Head-Up Display) */
+        #cockpit {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 5;
+            box-shadow: inset 0 0 150px 80px rgba(0, 0, 0, 0.95);
+            border: 15px solid #111;
+            border-radius: 30px;
+            box-sizing: border-box;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* Viseur central */
+        #crosshair {
+            width: 40px;
+            height: 40px;
+            border: 2px solid rgba(0, 255, 255, 0.3);
+            border-radius: 50%;
+            position: relative;
+        }
+        #crosshair::before, #crosshair::after {
+            content: '';
+            position: absolute;
+            background: rgba(0, 255, 255, 0.5);
+        }
+        #crosshair::before { top: 50%; left: -10px; right: -10px; height: 2px; transform: translateY(-50%); }
+        #crosshair::after { left: 50%; top: -10px; bottom: -10px; width: 2px; transform: translateX(-50%); }
+
+        /* Interface Utilisateur */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        #score-display {
+            position: absolute;
+            top: 30px;
+            left: 40px;
+            color: #0ff;
+            font-size: 24px;
+            text-shadow: 0 0 10px #0ff;
+            font-weight: bold;
+        }
+
+        #speed-display {
+            position: absolute;
+            top: 30px;
+            right: 40px;
+            color: #f0f;
+            font-size: 24px;
+            text-shadow: 0 0 10px #f0f;
+            font-weight: bold;
+        }
+
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 10, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            backdrop-filter: blur(5px);
+            transition: opacity 0.3s ease;
+        }
+
+        h1 {
+            color: #fff;
+            font-size: 4rem;
+            text-transform: uppercase;
+            letter-spacing: 5px;
+            text-shadow: 0 0 20px #0ff, 0 0 40px #0ff;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+
+        p {
+            color: #aaa;
+            font-size: 1.2rem;
+            max-width: 600px;
+            text-align: center;
+            line-height: 1.5;
+            margin-bottom: 40px;
+        }
+
+        button {
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            background: transparent;
+            color: #0ff;
+            border: 2px solid #0ff;
+            border-radius: 5px;
+            cursor: pointer;
+            text-transform: uppercase;
+            font-family: inherit;
+            font-weight: bold;
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.3), inset 0 0 15px rgba(0, 255, 255, 0.1);
+            transition: all 0.2s;
+        }
+
+        button:hover {
+            background: #0ff;
+            color: #000;
+            box-shadow: 0 0 30px rgba(0, 255, 255, 0.8);
+        }
+
+        .hidden {
+            opacity: 0;
+            pointer-events: none !important;
+        }
+
+        #damage-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle, transparent 50%, rgba(255,0,0,0.8) 100%);
+            z-index: 8;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.1s;
+        }
+
+    </style>
+    <!-- Importation de Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <!-- Conteneur 3D -->
+    <div id="game-canvas"></div>
+
+    <!-- Filtre rouge pour les dégâts -->
+    <div id="damage-overlay"></div>
+
+    <!-- Le Cockpit -->
+    <div id="cockpit">
+        <div id="crosshair"></div>
+    </div>
+
+    <!-- Interface (Scores, Menus) -->
+    <div id="ui-layer">
+        <div id="score-display">DISTANCE: 0 AL</div>
+        <div id="speed-display">VITESSE: WARP 1</div>
+
+        <!-- Écran Titre -->
+        <div id="start-screen" class="screen">
+            <h1>ÉVASION SPATIALE</h1>
+            <p>Alerte ! Champ d'astres instables détecté.<br>Utilisez les <b>FLÈCHES DIRECTIONNELLES</b> pour contrôler le vaisseau et esquiver les boules d'énergie lumineuses.</p>
+            <button id="start-btn">Démarrer les moteurs</button>
+        </div>
+
+        <!-- Écran Game Over -->
+        <div id="game-over-screen" class="screen hidden">
+            <h1 style="color: #f00; text-shadow: 0 0 20px #f00, 0 0 40px #f00;">IMPACT CRITIQUE</h1>
+            <p>Le vaisseau a été détruit.<br>Distance parcourue : <span id="final-score" style="color:#fff; font-weight:bold;">0</span> Années-Lumière</p>
+            <button id="restart-btn" style="border-color: #f00; color: #f00; box-shadow: 0 0 15px rgba(255,0,0,0.3);">Relancer la simulation</button>
+        </div>
+    </div>
+
+    <script>
+        // --- VARIABLES GLOBALES ---
+        let scene, camera, renderer;
+        let stars;
+        let obstacles = [];
+        let gameActive = false;
+        
+        let score = 0;
+        let gameSpeed = 1;
+        let baseSpeed = 8; // Vitesse d'approche des astres
+        let difficultyMultiplier = 0.001;
+        
+        // Contrôles et physique du vaisseau
+        const keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false };
+        const shipPos = { x: 0, y: 0 };
+        const shipVelocity = { x: 0, y: 0 };
+        const maxVelocity = 4;
+        const acceleration = 0.4;
+        const friction = 0.9;
+        const limitXY = 150; // Limite de déplacement du vaisseau
+        
+        // Éléments du DOM
+        const uiScore = document.getElementById('score-display');
+        const uiSpeed = document.getElementById('speed-display');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const finalScoreText = document.getElementById('final-score');
+        const damageOverlay = document.getElementById('damage-overlay');
+
+        // --- INITIALISATION THREE.JS ---
+        function init() {
+            // Création de la scène
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x000000, 0.0015);
+
+            // Caméra (Vue première personne)
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
+            camera.position.z = 0;
+
+            // Rendu
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.getElementById('game-canvas').appendChild(renderer.domElement);
+
+            // Création de l'environnement (Champ d'étoiles)
+            createStarfield();
+
+            // Gestion du redimensionnement
+            window.addEventListener('resize', onWindowResize, false);
+            
+            // Lancer la boucle d'animation
+            animate();
+        }
+
+        // --- ENVIRONNEMENT SPATIAL ---
+        function createStarfield() {
+            const starGeometry = new THREE.BufferGeometry();
+            const starMaterial = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 0.8,
+                transparent: true,
+                opacity: 0.8,
+                blending: THREE.AdditiveBlending
+            });
+
+            const starVertices = [];
+            for (let i = 0; i < 3000; i++) {
+                const x = (Math.random() - 0.5) * 2000;
+                const y = (Math.random() - 0.5) * 2000;
+                const z = (Math.random() - 0.5) * 2000;
+                starVertices.push(x, y, z);
+            }
+
+            starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3));
+            stars = new THREE.Points(starGeometry, starMaterial);
+            scene.add(stars);
+        }
+
+        // --- ASTRES LUMINEUX (OBSTACLES) ---
+        function spawnObstacle() {
+            if (!gameActive) return;
+
+            // Couleurs néon stylées
+            const colors = [0x00ffff, 0xff00ff, 0xffff00, 0xff3300, 0x00ff66];
+            const colorHex = colors[Math.floor(Math.random() * colors.length)];
+            const color = new THREE.Color(colorHex);
+
+            // Groupe pour combiner noyau + lueur
+            const astreGroup = new THREE.Group();
+
+            // Noyau solide
+            const coreGeo = new THREE.SphereGeometry(Math.random() * 8 + 4, 16, 16);
+            const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff }); // Coeur blanc
+            const core = new THREE.Mesh(coreGeo, coreMat);
+            
+            // Halo lumineux (Plus grand, transparent, mélange additif)
+            const glowGeo = new THREE.SphereGeometry(coreGeo.parameters.radius * 1.8, 16, 16);
+            const glowMat = new THREE.MeshBasicMaterial({ 
+                color: color, 
+                transparent: true, 
+                opacity: 0.6,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+            const glow = new THREE.Mesh(glowGeo, glowMat);
+
+            astreGroup.add(core);
+            astreGroup.add(glow);
+
+            // Positionnement très loin devant
+            astreGroup.position.x = (Math.random() - 0.5) * 300;
+            astreGroup.position.y = (Math.random() - 0.5) * 300;
+            astreGroup.position.z = -1500 - (Math.random() * 500); // Loin devant
+            
+            // Rayon pour la collision
+            astreGroup.userData = { radius: coreGeo.parameters.radius * 1.2 };
+
+            scene.add(astreGroup);
+            obstacles.push(astreGroup);
+        }
+
+        // --- CONTRÔLES ---
+        window.addEventListener('keydown', (e) => {
+            if (keys.hasOwnProperty(e.code)) keys[e.code] = true;
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (keys.hasOwnProperty(e.code)) keys[e.code] = false;
+        });
+
+        // Version Touch/Swipe pour Mobile (Bonus)
+        let touchStartX = 0;
+        let touchStartY = 0;
+        window.addEventListener('touchstart', e => {
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+        }, {passive: true});
+        
+        window.addEventListener('touchmove', e => {
+            if (!gameActive) return;
+            const touchX = e.touches[0].clientX;
+            const touchY = e.touches[0].clientY;
+            const diffX = touchX - touchStartX;
+            const diffY = touchY - touchStartY;
+            
+            // Simuler l'appui sur les touches selon le swipe
+            keys.ArrowRight = diffX > 20;
+            keys.ArrowLeft = diffX < -20;
+            keys.ArrowDown = diffY > 20; // Tirer vers le bas fait descendre
+            keys.ArrowUp = diffY < -20;  // Pousser vers le haut fait monter
+        }, {passive: true});
+
+        window.addEventListener('touchend', () => {
+            keys.ArrowUp = keys.ArrowDown = keys.ArrowLeft = keys.ArrowRight = false;
+        });
+
+        // --- LOGIQUE DU JEU ---
+        function startGame() {
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            
+            // Réinitialisation
+            score = 0;
+            gameSpeed = 1;
+            shipPos.x = 0;
+            shipPos.y = 0;
+            shipVelocity.x = 0;
+            shipVelocity.y = 0;
+            
+            // Nettoyer les anciens obstacles
+            obstacles.forEach(obs => scene.remove(obs));
+            obstacles = [];
+
+            gameActive = true;
+            uiScore.innerText = `DISTANCE: 0 AL`;
+            uiSpeed.innerText = `VITESSE: WARP 1`;
+        }
+
+        function triggerGameOver() {
+            gameActive = false;
+            
+            // Effet visuel d'impact (Flash rouge)
+            damageOverlay.style.opacity = 1;
+            setTimeout(() => { damageOverlay.style.opacity = 0; }, 200);
+
+            // Secousse de la caméra
+            camera.position.x += (Math.random() - 0.5) * 20;
+            camera.position.y += (Math.random() - 0.5) * 20;
+            camera.rotation.z += (Math.random() - 0.5) * 0.5;
+
+            setTimeout(() => {
+                finalScoreText.innerText = Math.floor(score);
+                gameOverScreen.classList.remove('hidden');
+                
+                // Remettre la caméra droite
+                camera.position.set(0,0,0);
+                camera.rotation.set(0,0,0);
+            }, 1000);
+        }
+
+        // --- BOUCLE PRINCIPALE ---
+        function updateGame() {
+            if (!gameActive) return;
+
+            // 1. Augmenter la difficulté
+            gameSpeed += difficultyMultiplier;
+            score += gameSpeed * 0.1;
+            uiScore.innerText = `DISTANCE: ${Math.floor(score)} AL`;
+            
+            let warpLevel = Math.min(10, Math.floor(gameSpeed));
+            uiSpeed.innerText = `VITESSE: WARP ${warpLevel}`;
+
+            // 2. Gestion de la physique du vaisseau (Mouvement fluide)
+            if (keys.ArrowLeft) shipVelocity.x -= acceleration;
+            if (keys.ArrowRight) shipVelocity.x += acceleration;
+            if (keys.ArrowUp) shipVelocity.y += acceleration;
+            if (keys.ArrowDown) shipVelocity.y -= acceleration;
+
+            // Application de la friction
+            shipVelocity.x *= friction;
+            shipVelocity.y *= friction;
+
+            // Limitation de la vitesse
+            shipVelocity.x = Math.max(-maxVelocity, Math.min(maxVelocity, shipVelocity.x));
+            shipVelocity.y = Math.max(-maxVelocity, Math.min(maxVelocity, shipVelocity.y));
+
+            // Mise à jour de la position
+            shipPos.x += shipVelocity.x;
+            shipPos.y += shipVelocity.y;
+
+            // Limiter la zone de déplacement
+            shipPos.x = Math.max(-limitXY, Math.min(limitXY, shipPos.x));
+            shipPos.y = Math.max(-limitXY, Math.min(limitXY, shipPos.y));
+
+            // Appliquer la position à la caméra
+            camera.position.x = shipPos.x;
+            camera.position.y = shipPos.y;
+
+            // Effet d'inclinaison (Roulis et Tangage) pour plus d'immersion
+            camera.rotation.z = -shipVelocity.x * 0.05; // Roulis quand on tourne
+            camera.rotation.x = shipVelocity.y * 0.05;  // Tangage quand on monte/descend
+            camera.rotation.y = -shipVelocity.x * 0.02; // Léger lacet
+
+            // 3. Génération d'obstacles aléatoires
+            // Plus on va vite, plus on génère souvent
+            let spawnChance = 0.05 + (gameSpeed * 0.01); 
+            if (Math.random() < spawnChance) {
+                spawnObstacle();
+            }
+
+            // 4. Déplacement des étoiles (Sensation de vitesse)
+            const positions = stars.geometry.attributes.position.array;
+            for (let i = 2; i < positions.length; i += 3) {
+                positions[i] += (baseSpeed * gameSpeed * 0.5); // Les étoiles avancent vers nous
+                if (positions[i] > 100) {
+                    positions[i] = -2000; // Si elle dépasse la caméra, elle repart loin
+                }
+            }
+            stars.geometry.attributes.position.needsUpdate = true;
+
+            // 5. Mise à jour des obstacles et Collisions
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                let obs = obstacles[i];
+                
+                // Déplacer vers la caméra
+                obs.position.z += (baseSpeed * gameSpeed);
+
+                // Rotation pour le style
+                obs.rotation.x += 0.02;
+                obs.rotation.y += 0.02;
+
+                // Si l'obstacle est passé derrière la caméra
+                if (obs.position.z > 50) {
+                    scene.remove(obs);
+                    obstacles.splice(i, 1);
+                    continue;
+                }
+
+                // DÉTECTION DE COLLISION
+                // Calculer la distance entre la caméra (z=0) et l'obstacle
+                // Pour être précis, on compare X et Y quand Z est proche
+                if (obs.position.z > -20 && obs.position.z < 20) {
+                    let dist = Math.sqrt(
+                        Math.pow(camera.position.x - obs.position.x, 2) +
+                        Math.pow(camera.position.y - obs.position.y, 2)
+                    );
+                    
+                    // Si la distance est inférieure au rayon de collision de l'astre
+                    if (dist < obs.userData.radius + 5) { // +5 marge pour le vaisseau
+                        triggerGameOver();
+                    }
+                }
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            updateGame();
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- BOUTONS ---
+        document.getElementById('start-btn').addEventListener('click', startGame);
+        document.getElementById('restart-btn').addEventListener('click', startGame);
+
+        // --- DÉMARRAGE DU MOTEUR 3D ---
+        window.onload = init;
+
+    </script>
+</body>
+</html>
